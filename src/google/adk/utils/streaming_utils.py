@@ -44,6 +44,7 @@ class StreamingResponseAggregator:
     self._parts_sequence: list[types.Part] = []
     self._current_text_buffer: str = ''
     self._current_text_is_thought: Optional[bool] = None
+    self._current_text_thought_signature: Optional[bytes] = None
     self._finish_reason: Optional[types.FinishReason] = None
 
     # For streaming function call arguments
@@ -61,7 +62,11 @@ class StreamingResponseAggregator:
     if self._current_text_buffer:
       if self._current_text_is_thought:
         self._parts_sequence.append(
-            types.Part(text=self._current_text_buffer, thought=True)
+            types.Part(
+                text=self._current_text_buffer,
+                thought=True,
+                thought_signature=self._current_text_thought_signature,
+            )
         )
       else:
         self._parts_sequence.append(
@@ -69,6 +74,7 @@ class StreamingResponseAggregator:
         )
       self._current_text_buffer = ''
       self._current_text_is_thought = None
+      self._current_text_thought_signature = None
 
   def _get_value_from_partial_arg(
       self, partial_arg: types.PartialArg, json_path: str
@@ -294,6 +300,9 @@ class StreamingResponseAggregator:
             if not self._current_text_buffer:
               self._current_text_is_thought = part.thought
             self._current_text_buffer += part.text
+            if part.thought and part.thought_signature:
+              self._current_text_thought_signature = part.thought_signature
+
           elif part.function_call:
             # Process function call (handles both streaming Args and
             # non-streaming Args)
@@ -319,6 +328,8 @@ class StreamingResponseAggregator:
       part_text = part0.text or ''
       if part0.thought:
         self._thought_text += part_text
+        if part0.thought_signature:
+          self._current_text_thought_signature = part0.thought_signature
       else:
         self._text += part_text
       llm_response.partial = True
@@ -330,7 +341,13 @@ class StreamingResponseAggregator:
     ):
       parts = []
       if self._thought_text:
-        parts.append(types.Part(text=self._thought_text, thought=True))
+        parts.append(
+            types.Part(
+                text=self._thought_text,
+                thought=True,
+                thought_signature=self._current_text_thought_signature,
+            )
+        )
       if self._text:
         parts.append(types.Part.from_text(text=self._text))
       yield LlmResponse(
@@ -339,6 +356,7 @@ class StreamingResponseAggregator:
       )
       self._thought_text = ''
       self._text = ''
+      self._current_text_thought_signature = None
     yield llm_response
 
   def close(self) -> Optional[LlmResponse]:
@@ -389,7 +407,13 @@ class StreamingResponseAggregator:
     ):
       parts = []
       if self._thought_text:
-        parts.append(types.Part(text=self._thought_text, thought=True))
+        parts.append(
+            types.Part(
+                text=self._thought_text,
+                thought=True,
+                thought_signature=self._current_text_thought_signature,
+            )
+        )
       if self._text:
         parts.append(types.Part.from_text(text=self._text))
       candidate = self._response.candidates[0]
